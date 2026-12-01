@@ -24,6 +24,8 @@ usage: chimera <command> [args] [--float]
   render beatbox [outdir] [preset name | pattern] [male|female|child] [bpm] [bars]
   render creature [creatureId] [outdir]
   render vowels  [male|female|child] [out]
+  sing           <out> \"lyrics\" [en|pt] [male|female|child] [wave|arpeggio|sway|flat] [bpm]
+                 (the lyrics sung to a WAV, a note per syllable; needs nothing beside the program)
   syllables      \"lyrics\" [pt]   (what the language front ends read: one JSON syllable per sung note)
   diagnose       [outdir]
   compare csd    [csd-dir] [outdir] [--songs a|b|all|en001a,…] [--body female] [--jobs n]
@@ -111,6 +113,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 _ => Err(format!("unknown render kind {kind:?}\n\n{USAGE}")),
             }
         }
+        ["sing", ..] => render::sing(&ctx, &args[1..]),
         ["compare", "csd", ..] => compare::csd(&ctx, &args[2..]),
         ["compare", "tsp", ..] => compare::tsp::run(&ctx, &args[2..]),
         ["diagnose", ..] => diagnose::run(&ctx, &args[1..]),

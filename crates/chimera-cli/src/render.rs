@@ -36,12 +36,16 @@ fn render_blocks(v: &mut HumanVoice, out: &mut [f32]) {
     }
 }
 
+/// The CMU dictionary, carried inside the program so a copy of it alone on another computer
+/// still reads English (a release binary has no repository beside it).
+const CMUDICT_GZ: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/data/cmudict.txt.gz"));
+
 /// The CMU dictionary (`public/data/cmudict.txt.gz`) loaded into a G2P.
 pub fn g2p() -> Result<EnglishG2P, String> {
-    let path = repo_path("public/data/cmudict.txt.gz");
-    let gz = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let path = "the built-in cmudict";
+    let gz = CMUDICT_GZ;
     let mut text = String::new();
-    flate2::read::GzDecoder::new(&gz[..])
+    flate2::read::GzDecoder::new(gz)
         .read_to_string(&mut text)
         .map_err(|e| format!("{path}: {e}"))?;
     let mut g = EnglishG2P::new();
@@ -70,6 +74,80 @@ pub fn sung_lyrics_in(text: &str, lang: &str) -> Result<Vec<Syllable>, String> {
     let g = g2p()?;
     let lex = if text.chars().any(is_han) { zh()? } else { MandarinLexicon::new() };
     Ok(chimera::phonetics::syllables::lyrics_to_syllables_in(text, lang, &g, &lex))
+}
+
+/// Shapes to sing words on: semitones above the voice's centre note, one per syllable, started
+/// again at each phrase. Shapes to hear the voice move, not songs.
+const TUNES: &[(&str, &[f64])] = &[
+    ("wave", &[0.0, 2.0, 4.0, 5.0, 7.0, 5.0, 4.0, 2.0]),
+    ("arpeggio", &[0.0, 4.0, 7.0, 12.0, 7.0, 4.0]),
+    ("sway", &[0.0, 0.0, 7.0, 7.0, 9.0, 9.0, 7.0, 5.0, 5.0, 4.0, 4.0, 2.0, 2.0, 0.0]),
+    ("flat", &[0.0]),
+];
+
+pub const SING_USAGE: &str = "sing <out> \"lyrics\" [en|pt] [male|female|child] [wave|arpeggio|sway|flat] [bpm]";
+
+/// `sing <out> "lyrics" [en|pt] [body] [tune] [bpm]`: the lyrics sung to a WAV, one note per
+/// syllable on a simple shape, the last syllable of each phrase held for two beats. What a
+/// person with only the program needs: no melody file, nothing beside the executable.
+pub fn sing(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+    let out_name = wav_name(a.first().ok_or(SING_USAGE)?);
+    let text = a.get(1).ok_or(SING_USAGE)?;
+    let lang = arg(a, 2, "en");
+    if lang != "en" && lang != "pt" {
+        return Err(format!("unknown language {lang:?}; have en, pt"));
+    }
+    let body_name = arg(a, 3, "male");
+    let b = body(body_name)?;
+    let tune_name = arg(a, 4, "wave");
+    let steps = TUNES.iter().find(|t| t.0 == tune_name).map(|t| t.1).ok_or_else(|| {
+        format!("unknown tune {tune_name:?}; have {}", TUNES.iter().map(|t| t.0).collect::<Vec<_>>().join(", "))
+    })?;
+    let bpm: f64 = arg(a, 5, "96").parse().map_err(|_| "bpm must be a number".to_string())?;
+    if !(30.0..=240.0).contains(&bpm) {
+        return Err("bpm must be between 30 and 240".into());
+    }
+    let syl = sung_lyrics_in(text, lang)?;
+    if syl.is_empty() {
+        return Err("no syllables in the lyrics".into());
+    }
+    // the centre note of each body, where its voice sits comfortably
+    let centre = match body_name {
+        "female" => 60.0,
+        "child" => 64.0,
+        _ => 50.0,
+    };
+    let mut k = 0usize;
+    let notes: Vec<SungNote> = syl
+        .iter()
+        .map(|s| {
+            let n = SungNote { midi: centre + steps[k % steps.len()], beats: if s.phrase_end { 2.0 } else { 1.0 }, syl: s.clone() };
+            k = if s.phrase_end { 0 } else { k + 1 };
+            n
+        })
+        .collect();
+    let mut v = HumanVoice::new(FS, b, 2);
+    v.set_source(&SourcePatch {
+        f0: Some(midi_to_hz(notes[0].midi)),
+        voiced: Some(true),
+        pressure: Some(9.0),
+        tension: Some(0.55),
+        ..Default::default()
+    });
+    let plan = plan_song(&notes, &SongOptions { body: body_name.into(), bpm, t0: 0.3, vibrato: 35.0, ..Default::default() });
+    v.schedule(&plan.gestures);
+    let n = js_round(FS * (plan.end + 0.4)) as usize;
+    let mut out = vec![0f32; n];
+    render_blocks(&mut v, &mut out);
+    ctx.write_wav(&out_name, &out)?;
+    println!(
+        "{out_name}: {} s, peak {}, {} syllables: {}",
+        fixed(n as f64 / FS, 2),
+        fixed(peak(&out), 3),
+        syl.len(),
+        syl.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ")
+    );
+    Ok(())
 }
 
 /// A file name from a song's name: letters of any script, everything else as one "-".

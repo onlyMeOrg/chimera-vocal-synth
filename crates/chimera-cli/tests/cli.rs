@@ -522,3 +522,30 @@ fn render_notes_tele_records_the_live_telemetry_without_changing_the_sound() {
     let a_lip = artic["frames"][96][lip].as_f64().unwrap(); // 0.96 s = 60 tele hops
     assert!((at(60, 11 + lip) as f64 - a_lip).abs() < 1e-3, "lipAp {} vs {a_lip}", at(60, 11 + lip));
 }
+
+/// A person with only the program writes Portuguese lyrics and gets a WAV: one note per syllable,
+/// the phrase's last one held for two beats, and a voice that sounds.
+#[test]
+fn sing_writes_portuguese_lyrics_to_a_sounding_wav() {
+    let stem = tmp("garota");
+    let stdout = chimera(&["sing", &stem, "olha que coisa mais linda", "pt", "female", "wave", "120"]);
+    assert!(stdout.contains("8 syllables: o lha que coi sa mais lin da"), "{stdout}");
+    let count: usize = 8;
+    let b = std::fs::read(format!("{stem}.wav")).unwrap();
+    assert_eq!(&b[0..4], b"RIFF");
+    let samples: Vec<i16> = b[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+    // at 120 a minute a beat is half a second: every syllable one beat, the last one two
+    let least = ((count as f64 + 1.0) * 0.5 * 48000.0) as usize;
+    assert!(samples.len() >= least, "{} samples for {count} syllables", samples.len());
+    let loud = samples.iter().filter(|s| s.unsigned_abs() > 1000).count();
+    assert!(loud > samples.len() / 10, "the voice sounds: {loud} of {}", samples.len());
+}
+
+/// The program says what it does not know instead of singing something else.
+#[test]
+fn sing_refuses_a_language_or_a_tune_it_does_not_have() {
+    for args in [vec!["sing", "x", "oi", "fr"], vec!["sing", "x", "oi", "pt", "male", "samba"], vec!["sing", "x"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_chimera")).args(&args).output().expect("run chimera");
+        assert!(!out.status.success(), "{args:?} should fail");
+    }
+}
