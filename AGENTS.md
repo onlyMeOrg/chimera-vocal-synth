@@ -3,6 +3,14 @@
 A physical-modeling voice synthesizer: a Rust engine (wasm in an AudioWorklet, native for tests
 and the CLI) under a React UI. See the README.
 
+## Development guidelines — onlyMeOrg
+
+- **Branches.** Use `feature/<name>` for features and `fix/<name>` for fixes. Keep each PR focused on one change a person can review in one sitting.
+- **TDD.** Before changing behavior, write a test and confirm it fails for the expected reason. Make the smallest change that passes, then refactor while keeping tests green. For a bug, start with a test that reproduces it and keep it in the suite.
+- **Code and comments.** Write code in English, including the names of variables and functions. Use clear names, cohesive functions and straightforward control flow. Write comments in Portuguese when a decision or constraint is hard to infer from the code.
+- **Architecture.** Improve the architecture within the scope of each PR. Separate responsibilities and make dependencies explicit. Use Domain-Driven Design (DDD) techniques such as ubiquitous language and bounded contexts when they clarify domain rules.
+- **Simplicity, performance and UX.** Choose the simplest solution that meets the need. Measure the impact of changes to critical paths. Walk through the affected user flow and check that actions, feedback and error recovery are clear.
+
 ## Working here
 
 - Do what was asked, the simplest way. Side work nobody asked for (experiments, tooling, paid
