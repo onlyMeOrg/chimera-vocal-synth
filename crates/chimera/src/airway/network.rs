@@ -215,6 +215,17 @@ pub struct NoiseSource {
     pub level: f64,
 }
 
+// A área publicada é gravável. Nunca a use como entrada da próxima amostra.
+#[derive(Clone, Copy, Debug, Default)]
+struct SeriesGeometry {
+    area: f64,
+    closed: bool,
+    l: f64,
+    r: f64,
+    kf: f64,
+    kb: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct AirwayNetwork {
     pub fs: f64,
@@ -315,6 +326,13 @@ pub struct AirwayNetwork {
     port_extra_r: Vec<f64>,
     /// branch "effective" area used for telemetry and Reynolds numbers
     pub branch_area: Vec<f64>,
+
+    /// Desative para comparar com o cálculo integral a cada amostra.
+    pub hold_geometry: bool,
+    held_with: Option<[u64; 3]>,
+    last_geometry: Vec<[u64; 3]>,
+    stationary: Vec<bool>,
+    series: Vec<SeriesGeometry>,
 
     // --- radiation ---
     rad_nodes: Vec<usize>,
@@ -419,6 +437,11 @@ impl AirwayNetwork {
             port_half: Vec::new(),
             port_extra_r: Vec::new(),
             branch_area: Vec::new(),
+            hold_geometry: true,
+            held_with: None,
+            last_geometry: Vec::new(),
+            stationary: Vec::new(),
+            series: Vec::new(),
             rad_nodes: Vec::new(),
             rad_ul: Vec::new(),
             rad_l_prev: Vec::new(),
@@ -603,6 +626,10 @@ impl AirwayNetwork {
         self.port_half = vec![false; b];
         self.port_extra_r = zf(b);
         self.branch_area = zf(b);
+        self.held_with = None;
+        self.last_geometry = vec![[0; 3]; n];
+        self.stationary = vec![false; n];
+        self.series = vec![SeriesGeometry::default(); b];
         for j in 0..b {
             if let Some(s) = self.port_specs[j] {
                 self.port_area[j] = s.area;
@@ -686,6 +713,7 @@ impl AirwayNetwork {
 
     /// Jump the geometry to the current targets immediately (initialisation; no dV/dt transient).
     pub fn snap_to_targets(&mut self) {
+        self.held_with = None;
         for k in 0..self.n_nodes {
             self.area[k] = self.area_target[k];
             self.amin[k] = self.amin_target[k];
@@ -706,12 +734,14 @@ impl AirwayNetwork {
 
     /// Prepare per-sample linear ramps toward the targets over `samples` internal samples.
     pub fn begin_block(&mut self, samples: usize) {
+        self.held_with = None;
         let inv = 1.0 / js_max(1.0, samples as f64);
         let mut max_p = 0.0;
         for k in 0..self.n_nodes {
             self.area_step[k] = (self.area_target[k] - self.area[k]) * inv;
             self.amin_step[k] = (self.amin_target[k] - self.amin[k]) * inv;
             self.dx_step[k] = (self.dx_target[k] - self.dx[k]) * inv;
+            self.stationary[k] = self.area_step[k] == 0.0 && self.amin_step[k] == 0.0 && self.dx_step[k] == 0.0;
             if !self.fixed[k] {
                 let ap = self.p[k].abs();
                 if ap > max_p {
@@ -839,6 +869,12 @@ impl AirwayNetwork {
         //    the split keeps mass conserved.
         let sq = self.squeeze_area;
         let vol_on = self.enable_volume_source;
+        let visc = sqrt((RHO * MU * self.viscous_omega) / 2.0) * self.viscous_scale;
+        // O primeiro passo do bloco refaz todos os termos. Nas seções imóveis,
+        // só a viscosidade e os dois limites globais ainda podem alterar o resultado.
+        let inputs = [visc.to_bits(), self.closed_area.to_bits(), min_a.to_bits()];
+        let reuse = self.hold_geometry && self.held_with == Some(inputs);
+        self.held_with = self.hold_geometry.then_some(inputs);
         if vol_on {
             self.spill.fill(0.0);
         }
@@ -848,6 +884,17 @@ impl AirwayNetwork {
             let dx = &mut self.dx;
             let inj = &mut self.spill; // the per-node raw injection accumulator
             for k in 0..n {
+                self.inv_lsum[k] = 0.0;
+                self.flow_sum[k] = self.ext_flow[k];
+                self.ext_flow[k] = 0.0;
+                if reuse && self.stationary[k] {
+                    // Os vetores continuam públicos. Uma edição direta invalida esta seção
+                    // e os ramos ligados a ela pelo restante do bloco.
+                    if self.last_geometry[k] == [area[k].to_bits(), amin[k].to_bits(), dx[k].to_bits()] {
+                        continue;
+                    }
+                    self.stationary[k] = false;
+                }
                 let mut a = area[k] + self.area_step[k];
                 if a < 0.0 {
                     a = 0.0;
@@ -861,6 +908,9 @@ impl AirwayNetwork {
                 amin[k] = amk;
                 dx[k] += self.dx_step[k];
                 let d = dx[k];
+                if !reuse {
+                    self.last_geometry[k] = [a.to_bits(), amk.to_bits(), d.to_bits()];
+                }
                 let ia = 1.0 / (if a > 1e-6 { a } else { 1e-6 });
                 self.inv_a[k] = ia;
                 self.inv_amin[k] = 1.0 / (if amk > 1e-6 { amk } else { 1e-6 });
@@ -899,9 +949,6 @@ impl AirwayNetwork {
                     }
                 }
                 self.vol[k] = v;
-                self.inv_lsum[k] = 0.0;
-                self.flow_sum[k] = self.ext_flow[k];
-                self.ext_flow[k] = 0.0;
             }
         }
         if vol_on {
@@ -921,7 +968,6 @@ impl AirwayNetwork {
         }
 
         // 3) branches
-        let visc = sqrt((RHO * MU * self.viscous_omega) / 2.0) * self.viscous_scale;
         let closed = self.closed_area;
         let half_rho = 0.5 * RHO;
         let enable_energy_safe = self.energy_safe;
@@ -942,6 +988,8 @@ impl AirwayNetwork {
             let (b_a, b_b, b_kind) = (&self.b_a[..nb], &self.b_b[..nb], &self.b_kind[..nb]);
             let (u_arr, mom, l_prev, psrc) = (&mut self.u[..nb], &mut self.mom[..nb], &mut self.l_prev[..nb], &self.psrc[..nb]);
             let branch_area = &mut self.branch_area[..nb];
+            let series = &mut self.series[..nb];
+            let stationary = &self.stationary[..n];
             let port_area = &mut self.port_area[..nb];
             let (port_area_step, port_len, port_half, port_slit, port_extra_r, port_kin, port_kex) = (&self.port_area_step[..nb], &self.port_len[..nb], &self.port_half[..nb], &self.port_slit[..nb], &self.port_extra_r[..nb], &self.port_kin[..nb], &self.port_kex[..nb]);
             for j in 0..nb {
@@ -952,13 +1000,26 @@ impl AirwayNetwork {
                 let mut kf: f64;
                 let mut kb: f64;
                 let a_eff: f64;
-                if b_kind[j] == KIND_SERIES {
+                if reuse && b_kind[j] == KIND_SERIES && stationary[a] && stationary[b] {
+                    let saved = series[j];
+                    a_eff = saved.area;
+                    if saved.closed {
+                        u_arr[j] = 0.0;
+                        mom[j] = 0.0;
+                        branch_area[j] = a_eff;
+                        continue;
+                    }
+                    (l, r, kf, kb) = (saved.l, saved.r, saved.kf, saved.kb);
+                } else if b_kind[j] == KIND_SERIES {
                     let aa = area[a];
                     let ab = area[b];
                     let ma = amin[a];
                     let mb = amin[b];
                     a_eff = if ma < mb { ma } else { mb };
                     if (if aa < ab { aa } else { ab }) < closed || a_eff < closed {
+                        if !reuse {
+                            series[j] = SeriesGeometry { area: a_eff, closed: true, ..Default::default() };
+                        }
                         u_arr[j] = 0.0;
                         mom[j] = 0.0;
                         branch_area[j] = a_eff;
@@ -985,6 +1046,9 @@ impl AirwayNetwork {
                     }
                     if cb > 0.0 {
                         kb += 0.1 * half_rho * cb * cb;
+                    }
+                    if !reuse {
+                        series[j] = SeriesGeometry { area: a_eff, closed: false, l, r, kf, kb };
                     }
                 } else {
                     port_area[j] += port_area_step[j];
