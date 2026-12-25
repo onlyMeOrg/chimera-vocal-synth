@@ -64,6 +64,51 @@ fn stress_follows_the_accent_or_the_ending() {
 }
 
 #[test]
+fn a_nasal_stem_does_not_steal_primary_stress_from_the_suffix() {
+    for (word, expected, primary) in [
+        ("manhãzinha", "ma-nhã-zi-nha", "zi"),
+        ("pãezinhos", "pãe-zi-nhos", "zi"),
+        ("leõezinhos", "le-õe-zi-nhos", "zi"),
+        ("romãzeira", "ro-mã-zei-ra", "zei"),
+        ("cristãmente", "cris-tã-men-te", "men"),
+        ("sãmente", "sã-men-te", "men"),
+    ] {
+        assert_eq!(texts(word), expected);
+        let syllables = portuguese::syllables(word, false);
+        assert_eq!(syllables.iter().filter(|s| s.nucleus.stress == Some(1)).count(), 1, "{word}");
+        assert_eq!(stressed(word), primary, "{word}");
+        assert!(syllables.iter().any(|s| s.text.contains(['ã', 'õ']) && s.nucleus.nasalized == Some(true)), "{word}");
+    }
+    assert_eq!(said("pãozinho"), "p ɐ~ w z i ɲ u");
+    assert_eq!(stressed("pa\u{303}ozinho"), "zi");
+}
+
+#[test]
+fn nasal_endings_and_written_stress_keep_their_place() {
+    for (word, primary) in [
+        ("manhãs", "nhãs"), ("irmãos", "mãos"), ("alemães", "mães"), ("leões", "ões"),
+        ("cãibra", "cãi"), ("bênção", "bên"), ("órgãos", "ór"), ("família", "mí"),
+        ("academia", "mi"), ("falaria", "ri"), ("falariam", "ri"), ("rapidamente", "men"),
+    ] {
+        assert_eq!(stressed(word), primary, "{word}");
+    }
+}
+
+#[test]
+fn suffix_stress_reaches_the_explicit_portuguese_reader() {
+    let g = EnglishG2P::new();
+    let zh = MandarinLexicon::new();
+    let pt = lyrics_to_syllables_in("Dois pãezinhos.", "pt", &g, &zh);
+    let primary: Vec<_> = pt.iter().filter(|s| s.nucleus.stress == Some(1)).map(|s| s.text.as_str()).collect();
+    assert_eq!(primary, ["Dois", "zi"]);
+    assert_eq!(pt.len(), 4);
+    assert!(pt[0].word_end && !pt[1].word_end && pt[3].phrase_end);
+
+    let text = "red pebble";
+    assert_eq!(lyrics_to_syllables_in(text, "en", &g, &zh), lyrics_to_syllables_with(text, &g, &zh));
+}
+
+#[test]
 fn nasal_vowels_take_the_m_or_n_that_closes_them() {
     assert_eq!(said("canto"), "k ɐ~ t u");
     assert_eq!(said("samba"), "s ɐ~ b ɐ");
