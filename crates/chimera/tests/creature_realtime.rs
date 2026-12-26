@@ -87,3 +87,28 @@ fn every_call_key_resolves() {
         }
     }
 }
+
+#[test]
+fn warm_human_airway_does_not_allocate() {
+    use chimera::anatomy::human::{ArticKey, ArticPatch};
+    use chimera::engine::Engine;
+    use chimera::voice::human_voice::VoiceTelemetry;
+
+    let mut engine = Engine::new(48000.0);
+    let mut telemetry = VoiceTelemetry::default();
+    let mut block = [0.0; 128];
+    engine.set_gate(1.0);
+    engine.render(&mut block);
+    engine.telemetry(&mut telemetry);
+    let before = allocs();
+    for i in 0..128 {
+        if i % 32 == 0 {
+            let mut patch = ArticPatch::default();
+            patch.set(ArticKey::LipAp, if i % 64 == 0 { 0.0 } else { 0.8 });
+            engine.set_artic(&patch, None);
+        }
+        engine.render(&mut block);
+        engine.telemetry(&mut telemetry);
+    }
+    assert_eq!(allocs(), before);
+}
