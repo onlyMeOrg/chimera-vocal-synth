@@ -348,9 +348,9 @@ pub fn syllables(input: &str, _reduce: bool) -> Vec<Syllable> {
         }
     }
     let vowel = |k: usize| vowel_of(&toks, k);
-    // stress: the last written accent (a tilde only when there is no other), else by the ending
+    // O til marca a nasalidade mesmo quando a tônica passa ao sufixo (manhãzinha).
     let accented = |c: char| matches!(c, 'á' | 'â' | 'é' | 'ê' | 'í' | 'ó' | 'ô' | 'ú');
-    let marked = nuclei.iter().rposition(|&k| accented(vowel(k).letter)).or_else(|| nuclei.iter().rposition(|&k| matches!(vowel(k).letter, 'ã' | 'õ')));
+    let marked = nuclei.iter().rposition(|&k| accented(vowel(k).letter));
     let penult_ending = ["a", "e", "o", "as", "es", "os", "am", "em", "ens"].iter().any(|e| word.ends_with(e));
     let mut last = nuclei.len() - 1;
     // a last vowel with a glide is a stressed ending (falei, chapéu, depois), as i and u are
