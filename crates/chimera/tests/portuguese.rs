@@ -181,6 +181,35 @@ fn consonants() {
 }
 
 #[test]
+fn s_after_a_nasal_coda_is_not_between_vowel_letters() {
+    for (word, expected) in [
+        ("consigo", "k o~ s i g u"), ("consegui", "k o~ s e g i"),
+        ("cansa", "k ɐ~ s ɐ"), ("pensa", "p e~ s ɐ"), ("mansão", "m ɐ~ s ɐ~ w"),
+        ("transa", "t ɾ ɐ~ z ɐ"), ("trânsito", "t ɾ ɐ~ z i t u"),
+        ("casa", "k a z ɐ"), ("ousa", "oʊ z ɐ"), ("mesmo", "m e z m u"),
+    ] {
+        assert_eq!(said(word), expected, "{word}");
+    }
+}
+
+#[test]
+fn stressed_mid_vowels_keep_the_written_word_and_stress() {
+    for (word, expected) in [
+        ("segue", "s ɛ g i"), ("segues", "s ɛ g i s"), ("seguem", "s ɛ g eɪ~"),
+        ("sigo", "s i g u"), ("seguir", "s e g i ɾ"), ("Consegue", "k o~ s ɛ g i"),
+        ("consegues", "k o~ s ɛ g i s"), ("conseguem", "k o~ s ɛ g eɪ~"),
+        ("morta", "m ɔ ɾ t ɐ"), ("mortas", "m ɔ ɾ t ɐ s"),
+        ("morto", "m o ɾ t u"), ("mortos", "m ɔ ɾ t u s"),
+    ] {
+        assert_eq!(said(word), expected, "{word}");
+    }
+    assert_eq!(texts("consegue"), "con-se-gue");
+    assert_eq!(stressed("consegue"), "se");
+    assert_eq!(texts("morta"), "mor-ta");
+    assert_eq!(stressed("morta"), "mor");
+}
+
+#[test]
 fn the_two_rs() {
     assert_eq!(said("rio"), "h i u");
     assert_eq!(said("carro"), "k a h u");
