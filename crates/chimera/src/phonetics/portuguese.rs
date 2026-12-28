@@ -28,7 +28,7 @@
 //!
 //! Approximations, each a known gap:
 //! - **Open or closed e and o** under stress are not in the spelling (avó and avô are told apart
-//!   only by the accent; "ela" is open, "ele" closed). Without an accent both read closed.
+//!   only by the accent; "ela" is open, "ele" closed). Unless listed below, both read closed.
 //! - **x** is [ʃ] (xícara, peixe, caixa), [z] in ex- before a vowel (exame), and [ks] or [s] only
 //!   in the words listed in `X_AS`.
 //! - A nasal vowel before a stop has in speech a short nasal consonant after it (canto
@@ -221,7 +221,11 @@ fn scan(l: &[char]) -> Vec<Tok> {
                     len = 2; // nascer, piscina
                     Some(Kind::Cons("s"))
                 } else if prev_vowel && next.is_some_and(is_vowel_letter) {
-                    Some(Kind::Cons("z"))
+                    // O n de "pensa" já foi absorvido pela vogal. Na grafia ele ainda
+                    // separa as vogais. Manter o z de "transa" e "trânsito".
+                    let nasal_coda = matches!(l[i - 1], 'm' | 'n');
+                    let trans = i == 4 && (word.starts_with("trans") || word.starts_with("trâns"));
+                    Some(Kind::Cons(if nasal_coda && !trans { "s" } else { "z" }))
                 } else if voiced_consonant(next) {
                     Some(Kind::Cons("z")) // mesmo, desde
                 } else {
@@ -386,6 +390,9 @@ pub fn syllables(input: &str, _reduce: bool) -> Vec<Syllable> {
         let mut q = match v.letter {
             'é' => "ɛ",
             'ó' => "ɔ",
+            // Só a vogal tônica destas flexões. Não extrapolar para o infinitivo.
+            'e' if stressed && matches!(word.as_str(), "segue" | "segues" | "seguem" | "consegue" | "consegues" | "conseguem") => "ɛ",
+            'o' if stressed && matches!(word.as_str(), "morta" | "mortas" | "mortos") => "ɔ",
             'â' | 'ã' => "ɐ",
             _ => match v.base {
                 'a' => "a",

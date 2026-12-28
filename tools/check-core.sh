@@ -8,6 +8,7 @@ cargo test --locked -p chimera --test portuguese -- --exact \
   stress_follows_the_accent_or_the_ending nasal_vowels_take_the_m_or_n_that_closes_them \
   diphthongs_and_where_i_and_u_stay_vowels consonants the_two_rs x \
   syllables_keep_their_letters every_sound_is_in_the_inventory \
+  s_after_a_nasal_coda_is_not_between_vowel_letters stressed_mid_vowels_keep_the_written_word_and_stress \
   a_nasal_stem_does_not_steal_primary_stress_from_the_suffix \
   nasal_endings_and_written_stress_keep_their_place suffix_stress_reaches_the_explicit_portuguese_reader
 
